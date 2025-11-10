@@ -1,0 +1,57 @@
+#!/bin/bash
+
+APP_CONTAINER_NAME="carshop-app"
+SRC_DIR="src" # Directorio mapeado al código Laravel
+
+echo "🚀 Starting CarShop environment..."
+
+# 1. Levantar contenedores (construir si es necesario)
+echo "🧱 Building and starting containers..."
+if ! docker compose up -d --build; then
+    echo "ERROR: Fallo al iniciar los contenedores."
+    exit 1
+fi
+
+# 2. Esperar a que el contenedor de la aplicación y la DB estén listos
+echo "⏳ Waiting for services to initialize..."
+sleep 15 # Damos más tiempo para MySQL
+
+# 3. Comprobar e instalar Laravel si no existe el archivo 'artisan'
+if [ ! -f "${SRC_DIR}/artisan" ]; then
+    echo "📦 Laravel project not found in '${SRC_DIR}'. Installing a fresh project..."
+
+    # Comando para instalar Laravel en el directorio raíz del volumen (/var/www/html)
+    docker exec -i ${APP_CONTAINER_NAME} /bin/bash -c "
+        echo 'Installing base Laravel structure...'
+        composer create-project --prefer-dist laravel/laravel temp_app
+        mv temp_app/* temp_app/.[^.]* .
+        rm -rf temp_app
+        "
+fi
+
+# 4. Instalación de dependencias de la API (JWT, Spatie, Swagger) y configuración
+echo "⚙️ Installing API dependencies and configuring..."
+
+# Instalar los paquetes clave dentro del contenedor
+docker exec -i ${APP_CONTAINER_NAME} composer require tymon/jwt-auth spatie/laravel-permission darkaonline/l5-swagger
+docker exec -i ${APP_CONTAINER_NAME} composer update
+
+# Configuración básica de Laravel
+docker exec -i ${APP_CONTAINER_NAME} php artisan key:generate
+docker exec -i ${APP_CONTAINER_NAME} php artisan jwt:secret
+
+# 5. Ejecutar migraciones y seeds
+echo "💾 Running migrations and seeds..."
+# Intentar correr las migraciones (asume que la DB ya está disponible)
+docker exec -i ${APP_CONTAINER_NAME} php artisan migrate --seed --force
+
+# 6. Ajustar permisos
+echo "🔐 Setting permissions..."
+docker exec -i ${APP_CONTAINER_NAME} chown -R www-data:www-data /var/www/html
+docker exec -i ${APP_CONTAINER_NAME} chmod -R 775 /var/www/html/storage /var/www/html/bootstrap/cache
+
+echo "✅ Environment is fully configured and running on http://localhost:8080"
+echo "Attaching to the application shell. Press Ctrl+D to exit the shell."
+
+# 7. Adjuntar al shell para empezar a trabajar
+docker exec -it ${APP_CONTAINER_NAME} /bin/bash
